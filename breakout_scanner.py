@@ -1531,7 +1531,7 @@ def step_row(row, date, o, h, l, c, n_held):
         elif n_held >= TRADE["time_stop_days"] and c < row["EntryPrice"] * (1 + TRADE["time_stop_gain"]):
             _set(row, "SELL", date, f"Time stop: no follow-through after {n_held} sessions")
         elif st == "BUY":
-            _set(row, "HOLD", date, "Breakout working - stop unchanged")
+            _set(row, "HOLD", date, f"Breakout working - stop {row['Stop']:.2f} and target {row['Target']:.2f} unchanged")
         if row["Status"] == "HOLD" and np.isfinite(_num(row.get("GapLow"))) and c < _num(row.get("GapLow")):
             row["Note"] = f"Warning: closed back into the breakaway gap (below {_num(row.get('GapLow')):.2f}) - weakness"
     elif st in ("TAKE PROFIT", "TRAIL"):
@@ -2570,7 +2570,9 @@ def morning_verdict(r, x):
         if np.isfinite(stop) and x["low"] <= stop:
             return "STOPPED", "#b42318", f"Traded down to the stop ({_f(stop)}) this morning - your stop order should have filled."
         dist = (p / stop - 1) * 100 if np.isfinite(stop) else np.nan
-        return "OK", "#3d4a5c", f"{dist:.1f}% above the stop ({_f(stop)}). {'Above' if p >= v else 'Below'} VWAP, {tv_txt}."
+        tgt = _num(r.get("Target"))
+        tgt_txt = f" Target <b>{_f(tgt)}</b> stays in place." if st == "HOLD" and np.isfinite(tgt) else ""
+        return "OK", "#3d4a5c", f"{dist:.1f}% above the stop ({_f(stop)}).{tgt_txt} {'Above' if p >= v else 'Below'} VWAP, {tv_txt}."
     if st == "WATCH":
         if p < R * (1 - CFG["hold_tol"]) or x["low"] < R * (1 - CFG["hold_tol"]):
             return "FAILING", "#b42318", f"Has traded below {_f(R * (1 - CFG['hold_tol']))} - the breakout is failing; likely a Drop tonight."
@@ -2603,8 +2605,9 @@ def morning_verdict(r, x):
 def morning_check(outdir, force=False):
     now = dt.datetime.now(ET)
     force = force or os.environ.get("FORCE_MORNING") == "1"
-    if not force and (now.weekday() >= 5 or not (dt.time(9, 50) <= now.time() <= dt.time(12, 45))):
-        print(f"Morning check skipped: it is {now:%a %H:%M} ET (runs 9:50 am-12:45 pm ET on weekdays).")
+    # until 3:45 pm: a late scheduled run (GitHub can be hours late) still gives today's live verdicts
+    if not force and (now.weekday() >= 5 or not (dt.time(9, 50) <= now.time() <= dt.time(15, 45))):
+        print(f"Morning check skipped: it is {now:%a %H:%M} ET (runs 9:50 am-3:45 pm ET on weekdays).")
         return 0
     rows = [r for r in load_tracker(os.path.join(outdir, "tracker.csv"))
             if not r["Closed"] and r["Status"] in ("BUY", "EXTENDED", "WATCH", "HOLD", "TRAIL", "TAKE PROFIT")]
@@ -2803,6 +2806,17 @@ def _plain(s):
     return html_mod.unescape(re.sub(r"<[^>]+>", "", str(s or ""))).strip()
 
 
+def _plan_fields(r):
+    """Entry, stop and target for the app. A Hold keeps the target it had as a Buy (Nov 19 request)."""
+    out = {}
+    if r["Status"] in ("BUY", "HOLD", "TAKE PROFIT", "TRAIL", "SELL"):
+        for key, col in (("entry", "EntryPrice"), ("stop", "Stop"), ("target", "Target")):
+            v = _num(r.get(col))
+            if np.isfinite(v):
+                out[key] = round(float(v), 2)
+    return out
+
+
 def write_app_data(outdir, kind, data, holdings, rows, usdcad, asof, radar=None):
     """Small JSON files for the phone app, each stamped with when its prices are from.
     kind = 'close' (evening scan) or 'live' (morning / intraday). portfolio.json always; setups.json at the close."""
@@ -2860,7 +2874,7 @@ def write_app_data(outdir, kind, data, holdings, rows, usdcad, asof, radar=None)
         sc = _num(r.get("Score"))
         setups.append(dict(t=r["Ticker"], name=p.get("Name") or "", industry=p.get("Industry") or "", status=label,
                            code=r["Status"], color=color, score=round(sc) if np.isfinite(sc) else None,
-                           note=_plain(r.get("Note"))))
+                           note=_plain(r.get("Note")), **_plan_fields(r)))
     rad = [dict(t=x["Ticker"], name=(PROFILES.get(x["Ticker"]) or {}).get("Name") or "", trigger=x.get("Trigger"),
                 away=x.get("DistPct")) for x in (radar or [])[:15]]
     with open(os.path.join(outdir, "setups.json"), "w") as f:
@@ -3367,6 +3381,13 @@ def _live_selftest():
         check("live Buy states limit, stop and target", all(s in inside for s in ("38.25", "36.09", "40.92")), inside)
     finally:
         LIVE["on"] = saved
+    # 3b. Buy -> Hold keeps the target everywhere (card, tracker note, app data) [Nov 19 request]
+    hr = dict(Ticker="TST", Status="BUY", Resistance=R, Stop=stop, Target=tgt, EntryPrice=37.2, EntryDate="2026-11-02",
+              ATR=0.8, Closed=False, Note="", HighClose=37.2)
+    step_row(hr, "2026-11-03", 37.3, 38.0, 37.1, 37.8, 2)
+    card = re.sub("<[^>]+>", "", instruction(hr))
+    check("Buy -> Hold keeps the target", hr["Status"] == "HOLD" and hr["Target"] == tgt and "40.92" in card
+          and "40.92" in hr["Note"] and _plan_fields(hr).get("target") == tgt, (hr["Status"], hr["Note"], card[:120]))
     # 4. morning verdicts: state the open; "Buy now" only inside the zone; Buy/Wait carry the orders
     top = R * (1 + TRADE["buy_zone"])
     base_x = dict(vwap_slope=0.1, trvol=1.4, prev_close=R)

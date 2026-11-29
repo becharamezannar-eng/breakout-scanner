@@ -37,7 +37,13 @@ Main clock (since 2026-11-16): a Claude scheduled task, "Scanner scheduler: star
 run at 5:07 am (brief, daily), 10:07 am (morning check, weekdays), 5:07 pm (evening scan, weekdays) and Saturdays
 (backtest), and re-checks at 12:07 pm and 7:07 pm, restarting anything that failed (phone notification only then).
 Reason: GitHub's own cron started runs 7-10 hours late on Nov 13-16, 2026; the crons in scan.yml stay only as a
-backup (late runs are skipped safely by each script's time checks). "Scan now" and the search box run on demand.
+backup. "Scan now" and the search box run on demand.
+Since 2026-11-29 the backup is useful on its own: the Claude task stopped on Nov 26-29 when the account hit its Claude
+usage limit, and late GitHub runs were being thrown away by the time checks. Now a late brief still runs any time
+4 am-10 pm ET if today's is missing, a late morning check runs until 3:45 pm ET, and the site update (deploy-pages)
+retries once after a minute instead of failing the run.
+Target rule (Nov 19): when a setup goes from Buy to Hold, its target stays shown - card, tracker note and the app
+(setups.json carries entry, stop and target for Buy/Hold/Take profit/Trail/Sell).
 The schedule stays as is unless Bechara changes it.
 
 Add-ons are modular: they import the core scanner and never change it (see `ARCHITECTURE.md`).

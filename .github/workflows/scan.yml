@@ -45,7 +45,7 @@ jobs:
     timeout-minutes: 120
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: ${{ steps.deploy.outputs.page_url || steps.deploy_first.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -172,5 +172,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+      - id: deploy_first
+        uses: actions/deploy-pages@v4
+        continue-on-error: true      # GitHub Pages deploys fail now and then; retry once instead of losing the update
+      - name: Wait before retrying the site update
+        if: steps.deploy_first.outcome == 'failure'
+        run: sleep 60
       - id: deploy
+        if: steps.deploy_first.outcome == 'failure'
         uses: actions/deploy-pages@v4

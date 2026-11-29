@@ -1,7 +1,7 @@
 """Command line:  python -m intel <command>
 
   run [--gate] [--no-send]   build today's brief, archive it, publish the pages, send it to Telegram
-                             --gate: only between 5:00 and 9:00 am ET and only if today's brief doesn't exist yet
+                             --gate: only between 4:00 am and 10:00 pm ET and only if today's brief doesn't exist yet
   weekly [--no-send]         build the weekly summary (Sundays automatically after `run`)
   probe                      check every source feed and a sample of links; writes intel/source_health.json
   search <words>             search the archive
@@ -33,8 +33,9 @@ def run_daily(s, store, cache, gate=False, send=True, only=None):
     from . import pipeline, render, telegram
     today = pipeline.now_et()
     if gate:
-        if not (5 <= today.hour < 9):
-            print(f"Outside the morning window ({today:%H:%M} ET): nothing to do.")
+        # GitHub's scheduled runs can arrive hours late; a late brief beats no brief, so accept 4 am-10 pm ET.
+        if not (4 <= today.hour < 22):
+            print(f"Outside the brief window ({today:%H:%M} ET): nothing to do.")
             return None
         if store.get_brief(today.date().isoformat()):
             print("Today's brief already exists.")
