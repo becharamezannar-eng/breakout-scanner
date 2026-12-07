@@ -42,6 +42,11 @@ Since 2026-11-29 the backup is useful on its own: the Claude task stopped on Nov
 usage limit, and late GitHub runs were being thrown away by the time checks. Now a late brief still runs any time
 4 am-10 pm ET if today's is missing, a late morning check runs until 3:45 pm ET, and the site update (deploy-pages)
 retries once after a minute instead of failing the run.
+Fixes (Dec 7): (1) a tracked stock with no new daily prices for 3 sessions is closed ("ticker may have changed") -
+BIP-UN.TO and BIPC froze after Brookfield's Nov 2026 merger into BIP Inc.; (2) the morning "Buy now" always carries
+a stop and target, refuses a stock that traded under the breakout level that day, and checks R:R 2+ at the live price;
+(3) "market under pressure", "volume under 2x" and "bottom breakout without a big volume surge" still cost score
+points and stay listed, but no longer count toward the 4-warning Buy block (backtest: these trades did as well or better).
 Target rule (Nov 19): when a setup goes from Buy to Hold, its target stays shown - card, tracker note and the app
 (setups.json carries entry, stop and target for Buy/Hold/Take profit/Trail/Sell).
 The schedule stays as is unless Bechara changes it.

@@ -1002,6 +1002,23 @@ def _ret(x, b, n):
     return x[b] / x[b - n] - 1 if b - n >= 0 and np.isfinite(x[b - n]) and x[b - n] > 0 else np.nan
 
 
+# Warnings that still cost score points and stay listed on the card, but no longer count toward the
+# max_warnings Buy block (Dec 7, 2026). In the 2022-26 backtest, score-70+/R:R-2+ trades with these warnings did as
+# well or better than those without: market under pressure +0.27R vs +0.18R; volume 1.5-2x +0.27R (best volume
+# group). Counting them blocked ~95% of setups in the Nov 2026 market. Excluding them: 320 Buys at +0.22R
+# (total +69R) vs 207 at +0.24R (total +49R).
+SOFT_WARNINGS = ("Market under pressure", "Volume only", "Bottom breakout without a big volume surge")
+
+
+def hard_warn_count(warnings):
+    """Number of warnings that count toward the Buy block. Takes the list, or the '; '-joined string."""
+    if isinstance(warnings, str):
+        warnings = [w for w in warnings.split("; ") if w.strip()]
+    elif not isinstance(warnings, (list, tuple)):
+        return None
+    return sum(1 for w in warnings if not str(w).startswith(SOFT_WARNINGS))
+
+
 def enrich(r, d, A, ctx):
     """Add market, sector, relative strength, earnings, scorecard, warnings, checklist and sizing."""
     b = r["_b"]
@@ -1184,12 +1201,13 @@ def enrich(r, d, A, ctx):
         ("Reward:risk meets the minimum (2:1)", rr >= CFG["min_rr"]),
         ("Liquidity, costs and catalysts acceptable", bool(dv >= 10 and earn_ok)),
     ]
-    gate = bool(score >= CFG["score_buy"] and rr >= CFG["min_rr"] and earn_ok and len(warn) < CFG["max_warnings"])
+    n_block = hard_warn_count(warn)
+    gate = bool(score >= CFG["score_buy"] and rr >= CFG["min_rr"] and earn_ok and n_block < CFG["max_warnings"])
 
     r.update(
         Score=round(score, 1), Grade="A" if score >= CFG["score_buy"] else "B" if score >= CFG["score_watch"] else "C",
         ScoreParts=" | ".join(f"{k} {x:.0f}/{m}" for k, (x, m) in parts.items()),
-        Warnings="; ".join(warn), NWarn=len(warn), Gate=gate,
+        Warnings="; ".join(warn), NWarn=n_block, Gate=gate,
         RS5=round(rs5, 1) if np.isfinite(rs5) else np.nan, RS20=round(rs20, 1) if np.isfinite(rs20) else np.nan,
         RS63=round(rs63, 1) if np.isfinite(rs63) else np.nan, RSLineHigh=rs_high, Leader=leader,
         Sector=sector or "", SectorRS=round(sec_rs, 1) if np.isfinite(sec_rs) else np.nan,
@@ -1406,6 +1424,7 @@ TRADE = dict(
     time_stop_days=15,    # sell if no follow-through after 15 sessions
     fail_days=10,         # failed-breakout exit window after entry [Murphy ch5; Hougaard]
     time_stop_gain=0.02,
+    stale_days=3,         # no new daily prices for 3 sessions = stop tracking (ticker changed or delisted)
 )
 
 TRACK_COLS = ["Ticker", "Indexes", "Sector", "Category", "Pattern", "Score", "Grade", "ScoreParts", "Checklist",
@@ -1453,8 +1472,10 @@ def _gate(row, date, held_bonus=0.0):
     score = _num(row["Score"], 0) + held_bonus
     if score < CFG["score_buy"]:
         return False, f"Scores {score:.0f}/100 (Buy needs {CFG['score_buy']})"
-    if _num(row["NWarn"], 0) >= CFG["max_warnings"]:
-        return False, f"{int(_num(row['NWarn'], 0))} warning signs"
+    nw = hard_warn_count(row.get("Warnings"))            # recount: rows saved before the soft-warning rule
+    nw = _num(row["NWarn"], 0) if nw is None else nw
+    if nw >= CFG["max_warnings"]:
+        return False, f"{int(nw)} warning signs"
     ed = row.get("EarningsDate")
     if isinstance(ed, str) and ed:
         days = int(np.busday_count(pd.Timestamp(date).date(), pd.Timestamp(ed).date()))
@@ -1573,6 +1594,22 @@ def update_tracker(rows, res, data, asof):
             since = pd.Timestamp(row["EntryDate"] if in_trade else row["StatusSince"]).date()
             n_held = int(((dts > since) & (dts <= dts[i])).sum())
             step_row(row, dts[i].isoformat(), *d[["Open", "High", "Low", "Close"]].iloc[i].tolist(), n_held)
+
+    # A tracked stock whose daily prices stopped coming is closed, not left frozen on an old verdict.
+    # Seen Nov-Dec 2026: BIP-UN.TO and BIPC were replaced by BIP Inc. ("BIP") on Nov 23; Yahoo's old symbols went
+    # stale (one with a bad last price), so the reports kept showing a "Don't chase" and a "Watch" for weeks.
+    for row in rows:
+        if row["Closed"]:
+            continue
+        d = data.get(row["Ticker"])
+        last_px = _dates(d)[-1] if d is not None and len(d) else None
+        ref = last_px or pd.Timestamp(row["LastDate"]).date()
+        gap = int(np.busday_count(ref, pd.Timestamp(asof).date()))
+        if gap >= TRADE["stale_days"]:
+            own = isinstance(row.get("EntryDate"), str) and row["Status"] in ("BUY", "HOLD", "TAKE PROFIT", "TRAIL")
+            _set(row, "DROP", asof, f"No new prices since {ref.isoformat()} ({gap} sessions): the ticker may have "
+                                    "changed (merger, rename or delisting). Stopped tracking"
+                 + (" - if you own it, check it in your broker." if own else "."))
 
     open_now = {r["Ticker"] for r in rows if not r["Closed"]}
     seen = {(r["Ticker"], str(r["BreakoutDate"])) for r in rows}     # a late catch must not revive a closed setup
@@ -2579,10 +2616,21 @@ def morning_verdict(r, x):
         return "HOLDING", "#1d5fbf", f"Holding above the breakout level so far ({'above' if p >= v else 'below'} VWAP, {tv_txt}). Decision comes at the close."
     # BUY and EXTENDED: is there a valid entry right now? Every answer states the open and the full orders.
     stop, tgt = _num(r.get("Stop")), _num(r.get("Target"))
+    if not (np.isfinite(stop) and np.isfinite(tgt)):
+        # a Don't-chase (EXTENDED) row has no plan yet: build it at today's price, as the evening retest rule would
+        stop, tgt, _, _ = trade_plan(R, _num(r.get("BaseLow")), _num(r.get("ATR")), p, _num(r.get("NextRes")))
     orders = (f"Limit order up to <b>{_f(top)}</b>, stop order <b>{_f(stop)}</b>, target <b>{_f(tgt)}</b>.")
     opened = f"Opened at {_f(x['open'])}, now {_f(p)}."
-    if p < R * (1 - CFG["hold_tol"]):
+    floor = R * (1 - CFG["hold_tol"])
+    if p < floor:
         return "SKIP", "#b42318", f"{opened} It is back below the breakout level ({_f(R)}), so the breakout is failing."
+    if np.isfinite(x.get("low", np.nan)) and x["low"] < floor:
+        return "SKIP", "#b42318", (f"{opened} It traded down to {_f(x['low'])} today, under the breakout level "
+                                   f"({_f(R)}) - the evening rules count that as a failed hold. Don't buy today.")
+    if not (np.isfinite(stop) and np.isfinite(tgt)) or stop >= p:
+        return "SKIP", "#b42318", f"{opened} No valid stop and target could be set at this price. Don't buy today."
+    e, t_ = p * (1 + CFG["slippage"]), tgt * (1 - CFG["slippage"])
+    rr_now = (t_ - e) / (e - stop) if e > stop else 0.0
     if x["open"] > top and p > top:
         return "SKIP", "#a15c00", (f"{opened} It opened above the buy zone (top {_f(top)}). Don't chase; "
                                    f"tonight's scan will say if it comes back into the zone.")
@@ -2597,6 +2645,9 @@ def morning_verdict(r, x):
     if np.isfinite(tv) and tv < 1.0:
         return "WAIT", "#a15c00", (f"{opened} Light volume so far ({tv_txt}); breakouts without volume often fail. "
                                    f"Buy if volume picks up: {orders}")
+    if rr_now < CFG["min_rr"] - 0.05:          # small tolerance: the evening plan rounds to 2.0
+        return "SKIP", "#a15c00", (f"{opened} Reward:risk at {_f(p)} is only {rr_now:.1f} (stop {_f(stop)}, target "
+                                   f"{_f(tgt)}; needs {CFG['min_rr']:.0f}). Don't buy today.")
     if st == "EXTENDED":
         return "ENTER", "#16794a", f"{opened} It pulled back into the buy zone and is holding, on {tv_txt}. {orders}"
     return "ENTER", "#16794a", f"{opened} Inside the buy zone, above a rising VWAP, on {tv_txt}. {orders}"
@@ -3405,6 +3456,34 @@ def _live_selftest():
         if v == "ENTER":
             good &= R <= xx["price"] <= top
         check(f"morning: {name} -> {VERDICT_LABEL[want]}", good, f"{v}: {t[:110]}")
+    # 4b. Dec 7 fixes: a Don't-chase row gets a real stop/target; an intraday dip under the level is not a Buy
+    ext = dict(Ticker="TST", Status="EXTENDED", Resistance=R, BaseLow=34.5, ATR=0.8, NextRes=np.nan)
+    v, _, text = morning_verdict(ext, dict(base_x, open=37.0, price=37.3, vwap=37.1, low=36.9))
+    t = re.sub("<[^>]+>", "", text)
+    check("morning: Don't chase -> Buy now has stop and target", v == "ENTER" and "stop order -" not in t
+          and "target -" not in t, t[:140])
+    v, _, text = morning_verdict(ext, dict(base_x, open=R * 0.97, price=R * 1.02, vwap=R * 1.01, low=R * 0.97))
+    check("morning: dipped under the level -> Don't buy today", v == "SKIP", text[:120])
+    v, _, text = morning_verdict(dict(r, Target=37.9), dict(base_x, open=37.0, price=37.3, vwap=37.1, low=36.9))
+    check("morning: R:R under 2 at the live price -> Don't buy", v == "SKIP" and "Reward:risk" in text, text[:120])
+    # 4c. soft warnings do not count toward the Buy block
+    w = ("Volume only 1.8x (under 2x); Market under pressure (Mixed, 9 distribution days); "
+         "Bottom breakout without a big volume surge (essential at bottoms); Upper wick 25% of the candle")
+    check("soft warnings not counted (4 listed, 1 counts)", hard_warn_count(w) == 1 and hard_warn_count(w.split("; ")) == 1)
+    # 4d. a tracked stock whose prices stopped (ticker changed) is closed, not frozen
+    rows_ = [dict({k: np.nan for k in TRACK_COLS}, Ticker="OLD", Status="EXTENDED", StatusSince="2026-10-14",
+                  LastDate="2026-10-15", Resistance=R, Closed=False),
+             dict({k: np.nan for k in TRACK_COLS}, Ticker="GONE", Status="WATCH", StatusSince="2026-10-14",
+                  LastDate="2026-10-15", Resistance=R, Closed=False)]
+    old = base.loc[:"2026-10-15"]
+    rows_ = update_tracker(rows_, pd.DataFrame(), {"OLD": prep(old)}, "2026-10-26")
+    check("stale tickers closed (data stopped / missing)", all(x_["Status"] == "DROP" and x_["Closed"] for x_ in rows_)
+          and "No new prices since 2026-10-15" in rows_[0]["Note"], [(x_["Status"], x_["Note"]) for x_ in rows_])
+    fresh = [dict({k: np.nan for k in TRACK_COLS}, Ticker="NEW", Status="EXTENDED", StatusSince="2026-10-22",
+                  LastDate="2026-10-23", Resistance=float(base["Close"].iloc[-1]) * 0.97, Closed=False)]
+    fresh = update_tracker(fresh, pd.DataFrame(), {"NEW": prep(base)}, "2026-10-26")
+    check("fresh ticker keeps tracking", not fresh[0]["Closed"] and fresh[0]["LastDate"] == "2026-10-26",
+          (fresh[0]["Status"], fresh[0]["LastDate"], fresh[0]["Note"]))
     # 5. the size line shows the real % at risk and says when the per-stock cap cut the size
     sl = re.sub("<[^>]+>", "", _size_line(dict(r, Shares=104, RiskPerShare=1.10, EntryPrice=37.19)))
     pct_ = 104 * 1.10 / ACCOUNT["size"] * 100
