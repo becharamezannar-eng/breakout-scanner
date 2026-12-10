@@ -118,7 +118,7 @@ def parse_feed(content):
     return out
 
 
-def fetch_feed(src, since, session=None):
+def fetch_feed(src, since, session=None, now=None):
     s = session or requests
     t0 = time.time()
     try:
@@ -130,7 +130,7 @@ def fetch_feed(src, since, session=None):
     except Exception as e:
         return [], dict(id=src["id"], ok=False, status=type(e).__name__, items=0, secs=round(time.time() - t0, 1))
     arts = []
-    future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=2)
+    future = (now or dt.datetime.now(dt.timezone.utc)) + dt.timedelta(hours=2)
     for title, link, summary, published in entries:
         pub = parse_date(published)
         if pub is None or pub < since or pub > future:      # future dates = scheduled events (e.g. BoC calendar), not news

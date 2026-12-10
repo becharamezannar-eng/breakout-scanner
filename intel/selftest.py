@@ -61,7 +61,9 @@ def test_feeds():
     atom = K.parse_feed(ATOM)
     check("Atom parsed (href links)", len(atom) == 1 and atom[0][1].startswith("https://www150.statcan.gc.ca"))
     src = dict(id="cbc", name="CBC News", url="https://x/rss", tier=2, sections=["canada"])
-    arts, h = K.fetch_feed(src, now - dt.timedelta(hours=30), FakeSession({"x/rss": Resp(200, RSS, "")}))
+    # the test clock is fixed (Nov 10, 2026): with the real clock, the Dec 9 "future" item stopped being future
+    # on Dec 10, 2026 and this test failed every brief run. Tests must never depend on today's date.
+    arts, h = K.fetch_feed(src, now - dt.timedelta(hours=30), FakeSession({"x/rss": Resp(200, RSS, "")}), now=now)
     check("only recent, non-future articles kept", len(arts) == 1 and h["ok"] and h["items"] == 3, (len(arts), h))
     check("tracking parameters removed",
           K.canonical_url("https://www.cbc.ca/news/boc-1/?utm_source=rss&id=5#top") == "https://cbc.ca/news/boc-1?id=5")

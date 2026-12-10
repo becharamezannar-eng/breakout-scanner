@@ -47,6 +47,15 @@ BIP-UN.TO and BIPC froze after Brookfield's Nov 2026 merger into BIP Inc.; (2) t
 a stop and target, refuses a stock that traded under the breakout level that day, and checks R:R 2+ at the live price;
 (3) "market under pressure", "volume under 2x" and "bottom breakout without a big volume surge" still cost score
 points and stay listed, but no longer count toward the 4-warning Buy block (backtest: these trades did as well or better).
+Reliability (Dec 10, 2026 review of every failed run since October):
+- Failures were: GitHub Pages deploy errors (21 runs, Nov 5-28; fixed Nov 29 with one automatic retry, none since),
+  a news-brief self-test with a fixed date that broke on Dec 10 (7 runs; fixed: test clock pinned), and a few one-offs.
+- Each part now fails alone: the scanner self-test guards only scanner runs; the brief's self-test only warns in a
+  real run (a late brief beats none); a Sunday weekly-digest error can't fail the daily brief.
+- Library versions are pinned (requirements.txt) except yfinance, which must stay current with Yahoo.
+- Tests workflow (tests.yml): both self-tests on every code change and every Sunday, today and at +1 day to +1 year
+  (tools/timetravel.py moves the clock), so a date-dependent bug shows up days to months before it can hit a run.
+- Saving reports retries 6 times with back-off.
 Target rule (Nov 19): when a setup goes from Buy to Hold, its target stays shown - card, tracker note and the app
 (setups.json carries entry, stop and target for Buy/Hold/Take profit/Trail/Sell).
 The schedule stays as is unless Bechara changes it.

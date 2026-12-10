@@ -1,6 +1,8 @@
-yfinance
-pandas
-numpy
-matplotlib
-requests
-lxml
+# Exact versions that are known to work (Dec 10, 2026): a surprise upgrade can't break the scanner overnight.
+# yfinance stays open-ended on purpose: Yahoo changes its site often and old yfinance versions stop working.
+yfinance>=1.8.0
+pandas==3.1.2
+numpy==2.5.5
+matplotlib==3.11.2
+requests==2.34.2
+lxml==6.2.1

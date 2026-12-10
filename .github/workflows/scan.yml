@@ -69,6 +69,8 @@ jobs:
           echo "Mode: $m"
 
       - name: Self-test
+        # guards the trading instructions; the news brief doesn't need it (and must not stop if it fails)
+        if: steps.mode.outputs.mode != 'brief' && steps.mode.outputs.mode != 'weekly' && steps.mode.outputs.mode != 'brief_probe'
         run: python breakout_scanner.py --selftest
 
       - name: Global Intelligence & Wealth Brief (separate tab)
@@ -84,7 +86,9 @@ jobs:
           INTEL_PROVIDER: ${{ vars.INTEL_PROVIDER }}
         run: |
           pip install -r intel/requirements.txt
-          python -m intel selftest
+          # Its tests are enforced on every code change (tests.yml). Here a failing test only warns: on Dec 10, 2026
+          # a test with a fixed date stopped the brief for a whole day, and a news brief is better late than missing.
+          python -m intel selftest || echo "::warning title=Brief self-test::a self-test failed; the brief is built anyway - see the Tests workflow"
           case "${{ steps.mode.outputs.mode }}" in
             brief) python -m intel run --outdir reports ${{ github.event_name == 'schedule' && '--gate' || '' }} ;;
             weekly) python -m intel weekly --outdir reports ;;
@@ -162,11 +166,12 @@ jobs:
           git add reports
           git commit -m "${{ steps.mode.outputs.mode }} ${{ inputs.ticker }} $(date -u +%F)" || echo "Nothing new to commit"
           # if another run saved reports meanwhile, keep this run's newer files (-X theirs = the commit being replayed)
-          for i in 1 2 3; do
-            git pull --rebase -X theirs origin main && git push && break
+          for i in 1 2 3 4 5 6; do
+            git pull --rebase -X theirs origin main && git push && saved=1 && break
             git rebase --abort 2>/dev/null || true
-            sleep 5
+            sleep $((i * 10))
           done
+          [ "${saved:-}" = 1 ] || { echo "::error title=Save::could not save the reports after 6 tries"; exit 1; }
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

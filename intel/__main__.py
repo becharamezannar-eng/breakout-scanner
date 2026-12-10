@@ -65,7 +65,11 @@ def run_daily(s, store, cache, gate=False, send=True, only=None):
         print(f"Brief {brief['date']} ({brief['mode']}): {n_items} items, "
               f"{brief['stats']['collected']} articles, {time.time() - t0:.0f}s, AI {brief['stats']['ai']}")
         if not only and today.weekday() == 6:
-            run_weekly(s, store, send=send)
+            try:                                   # the daily brief is already published; the weekly can't undo that
+                run_weekly(s, store, send=send)
+            except Exception as e:
+                print(f"Weekly digest failed (daily brief is fine): {e}")
+                store.log_run("weekly", "failed", f"{e}\n{traceback.format_exc()[-1500:]}")
         return brief
     except Exception as e:
         store.log_run("daily", "failed", f"{e}\n{traceback.format_exc()[-1500:]}")

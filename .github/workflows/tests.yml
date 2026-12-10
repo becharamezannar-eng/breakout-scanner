@@ -1,0 +1,39 @@
+name: Tests
+
+# Early warning, separate from the daily runs (it never touches the reports or the site).
+# Runs both self-tests on every code change and every Sunday, today AND with the clock moved ahead
+# (1 day to 1 year), so a test or rule that depends on the date fails here first - not in a real run.
+# (On Dec 10, 2026 a test with a fixed date stopped the news brief for a day.)
+on:
+  push:
+    paths-ignore: ["reports/**", "**.md"]
+  schedule:
+    - cron: "40 13 * * 0"     # Sundays ~8:40 am ET
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -r requirements.txt -r intel/requirements.txt
+      - name: Scanner self-test (today)
+        run: python breakout_scanner.py --selftest
+      - name: Brief self-test (today)
+        run: python -m intel selftest
+      - name: Both self-tests at future dates
+        run: |
+          fail=0
+          for days in 1 7 30 90 182 365; do
+            when=$(date -u -d "+$days days" +%Y-%m-%dT15:00)
+            python tools/timetravel.py "$when" breakout_scanner.py --selftest > s.log 2>&1 || { echo "::error title=Scanner test fails on $when::$(grep -m3 FAILED s.log | tr '\n' ' ')"; fail=1; }
+            python tools/timetravel.py "$when" -m intel selftest > i.log 2>&1 || { echo "::error title=Brief test fails on $when::$(grep -m3 FAILED i.log | tr '\n' ' ')"; fail=1; }
+            echo "$when: scanner $(tail -1 s.log), brief $(tail -1 i.log)"
+          done
+          exit $fail
