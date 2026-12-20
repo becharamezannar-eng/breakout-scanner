@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "id": "drytest1",
+   "when": "2026-12-20 13:37",
+   "results": [
+    {
+     "ok": true,
+     "msg": "(test only, nothing saved) VFV wasn't found on its own, so VFV.TO was used. Added 5 VFV.TO at 180.42 CAD (market closed on Dec 13, 2026; used the close of Fri Dec 11).",
+     "t": "VFV"
+    },
+    {
+     "ok": true,
+     "msg": "(test only, nothing saved) Added 2 SHOP.TO at 150 CAD.",
+     "t": "SHOP.TO"
+    },
+    {
+     "ok": true,
+     "msg": "(test only, nothing saved) Added 10 QQC.TO at 46.54 (closing price on Nov 2, 2026). You now have 226.8738 shares, average cost 50.58.",
+     "t": "QQC.TO"
+    },
+    {
+     "ok": true,
+     "msg": "(test only, nothing saved) L.TO updated: 7.2068 shares at 69.38.",
+     "t": "L.TO"
+    },
+    {
+     "ok": true,
+     "msg": "(test only, nothing saved) CRAK removed.",
+     "t": "CRAK"
+    },
+    {
+     "ok": false,
+     "msg": "(test only, nothing saved) No prices found for ZZQXW (also tried .TO, .NE and .V). Check the ticker: Canadian listings end in .TO, e.g. SHOP.TO.",
+     "t": "ZZQXW"
+    }
+   ]
+  }
+ ]
+}
