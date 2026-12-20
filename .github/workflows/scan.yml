@@ -23,10 +23,14 @@ on:
       mode:
         description: "What to run"
         type: choice
-        options: [scan, morning, backtest, lookup, esg, esg_lookup, brief, weekly, brief_probe]
+        options: [scan, morning, backtest, lookup, esg, esg_lookup, brief, weekly, brief_probe, holdings]
         default: scan
       ticker:
         description: "Ticker for a lookup (e.g. SHOP.TO, NVDA)"
+        type: string
+        default: ""
+      holding:
+        description: "Portfolio changes from the app (JSON; used by mode holdings)"
         type: string
         default: ""
 
@@ -130,6 +134,15 @@ jobs:
         env:
           FORCE_MORNING: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
         run: python breakout_scanner.py --outdir reports --morning
+
+      - name: Edit portfolio (from the app)
+        if: steps.mode.outputs.mode == 'holdings'
+        env:
+          HOLDING: ${{ inputs.holding }}     # passed as data, never pasted into the shell
+        run: |
+          python portfolio_edit.py --selftest > /dev/null || { python portfolio_edit.py --selftest; exit 1; }
+          python portfolio_edit.py --outdir reports
+          python breakout_scanner.py --outdir reports --portfolio-only
 
       - name: Ticker lookup
         if: steps.mode.outputs.mode == 'lookup'

@@ -47,6 +47,20 @@ BIP-UN.TO and BIPC froze after Brookfield's Nov 2026 merger into BIP Inc.; (2) t
 a stop and target, refuses a stock that traded under the breakout level that day, and checks R:R 2+ at the live price;
 (3) "market under pressure", "volume under 2x" and "bottom breakout without a big volume surge" still cost score
 points and stay listed, but no longer count toward the 4-warning Buy block (backtest: these trades did as well or better).
+Editing the portfolio in the app (Dec 20, 2026, Bechara's request of Dec 17):
+- Portfolio tab: "+ Add a position" and an "Edit" button on each holding (change shares and cost, or Remove).
+  Enter the ticker, the number of shares, and EITHER the price paid OR the date bought. With a date, the price is that
+  day's close (unadjusted) from Yahoo; on a weekend/holiday, the last trading day before it, and the result says which.
+- Adding a ticker you already own adds the shares and averages the cost; Edit sets the totals. New positions are
+  Type "hold" (trend-monitored); an edited breakout trade keeps Type "trade". A bare ticker (e.g. RY) is tried as typed,
+  then .TO, .NE, .V - the message says which listing was used.
+- How it works: the app sends the changes as a GitHub run (mode "holdings", input "holding" = JSON, passed via env,
+  same key as lookups: Actions read/write only, stored only in the browser). portfolio_edit.py applies them to
+  reports/holdings.csv and writes reports/holdings_log.json (results shown in the app); then
+  `breakout_scanner.py --portfolio-only` rebuilds portfolio.json (about 1-3 minutes in all). Changes made while one is
+  saving wait and go in the next run; if a run is cancelled the app sends it again once. {"dry": true} tests without saving.
+- Tests: `python portfolio_edit.py --selftest` (no internet), also in the Tests workflow and before every edit run.
+
 Reliability (Dec 10, 2026 review of every failed run since October):
 - Failures were: GitHub Pages deploy errors (21 runs, Nov 5-28; fixed Nov 29 with one automatic retry, none since),
   a news-brief self-test with a fixed date that broke on Dec 10 (7 runs; fixed: test clock pinned), and a few one-offs.

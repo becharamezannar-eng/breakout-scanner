@@ -2868,7 +2868,34 @@ def _plan_fields(r):
     return out
 
 
-def write_app_data(outdir, kind, data, holdings, rows, usdcad, asof, radar=None):
+def refresh_portfolio(outdir):
+    """Rebuild only portfolio.json after you edit your holdings in the app (about a minute, no full scan).
+    Uses live prices while the market is open, otherwise the last close."""
+    holdings = load_holdings(os.path.join(outdir, "holdings.csv"))
+    rows = load_tracker(os.path.join(outdir, "tracker.csv"))
+    want = {str(h.get(k) or "").strip() for h in holdings for k in ("Ticker", "TrendTicker")} - {""}
+    LIVE["on"] = market_open_now()
+    raw = download(sorted(want | {"CAD=X"}))
+    frac, today = session_fraction(), dt.datetime.now(ET).date()
+    data = {}
+    for t, d in raw.items():
+        try:
+            data[t] = prep_live(d, frac, today) if LIVE["on"] else prep(drop_live_bar(d))
+        except Exception:
+            try:
+                data[t] = prep(drop_live_bar(d))
+            except Exception:
+                pass
+    usdcad = float(data["CAD=X"]["Close"].iloc[-1]) if "CAD=X" in data else np.nan
+    days = [pd.Timestamp(data[t].index[-1]).date() for t in want if t in data and len(data[t])]
+    asof = (max(days) if days else today).isoformat()
+    write_app_data(outdir, "live" if LIVE["on"] else "close", data, holdings, rows, usdcad, asof, portfolio_only=True)
+    missing = sorted(t for t in want if t not in data)
+    print(f"Portfolio rebuilt: {len(holdings)} positions" + (f"; no prices for {', '.join(missing)}" if missing else ""))
+    return 0
+
+
+def write_app_data(outdir, kind, data, holdings, rows, usdcad, asof, radar=None, portfolio_only=False):
     """Small JSON files for the phone app, each stamped with when its prices are from.
     kind = 'close' (evening scan) or 'live' (morning / intraday). portfolio.json always; setups.json at the close."""
     import json
@@ -2913,7 +2940,7 @@ def write_app_data(outdir, kind, data, holdings, rows, usdcad, asof, radar=None)
                 usdcad=round(usdcad, 4) if np.isfinite(usdcad) else None, items=items)
     with open(os.path.join(outdir, "portfolio.json"), "w") as f:
         json.dump(port, f)
-    if kind != "close":
+    if kind != "close" or portfolio_only:
         return
     order = {"BUY": 0, "EXTENDED": 1, "WATCH": 2, "HOLD": 3, "TAKE PROFIT": 4, "TRAIL": 5, "SELL": 6, "DROP": 7}
     live = [r for r in rows if not r["Closed"] or r["StatusSince"] == asof]
@@ -3562,6 +3589,7 @@ def main():
     ap.add_argument("--min-dollar-vol", type=float, default=CFG["min_dollar_vol"])
     ap.add_argument("--open", action="store_true", help="open the HTML report when done")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--portfolio-only", action="store_true", help="rebuild portfolio.json only (after a holdings edit)")
     ap.add_argument("--morning", action="store_true", help="intraday check of Buy/Watch names (run ~10am ET)")
     ap.add_argument("--live", action="store_true", help="intraday preview with projected volume (no tracker changes)")
     ap.add_argument("--auto", action="store_true", help="live preview if the market is open, otherwise the normal scan")
@@ -3572,6 +3600,8 @@ def main():
 
     if a.selftest:
         sys.exit(0 if selftest() else 1)
+    if a.portfolio_only:
+        sys.exit(refresh_portfolio(a.outdir))
     if a.morning:
         sys.exit(morning_check(a.outdir))
     if a.backtest:
